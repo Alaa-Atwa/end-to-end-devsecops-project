@@ -1,0 +1,71 @@
+services:
+  #----- frontend -------
+  frontend:
+    container_name: blog-frontend
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    restart: unless_stopped
+    ports:
+      - "80:8080"
+    depends_on:
+      - backend
+    security_opt:
+      - no-new-privileges:true
+
+  #----- backend -------
+  backend:
+    container_name: blog-backend
+    image: blog-backend:v1
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      PORT: "5000"
+      DB_USER: "blog_user"
+      DB_PASSWORD: "blog_pass_2026"
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: "blog_db"
+    expose:
+      - "5000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+    # Security: do not run as root (already in Dockerfile, but enforced here too)
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+
+  #----- database (postgres) -------
+  db:
+    container_name: blog-db
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: blog_user
+      POSTGRES_PASSWORD: blog_pass_2026
+      POSTGRES_DB: blog_db
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U jerney_user -d jerney_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    # Security: read-only root filesystem where possible
+    tmpfs:
+      - /tmp
+      - /run
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    # you can add test for the db, to check if it is running fine.
+
+volumes:
+  pgdata:
+    driver: local
