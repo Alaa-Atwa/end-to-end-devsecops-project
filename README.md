@@ -1,149 +1,148 @@
+# Jerney - End-to-End DevSecOps Project
+
+A containerized 3-tier blog platform (React, Node.js, PostgreSQL) built to demonstrate a complete DevSecOps workflow: from application code, through a security-gated CI/CD pipeline, to a hardened Kubernetes deployment on AWS EKS, with a bare-metal EC2 path as an alternative deployment target.
+
+This project was built to practice and showcase real-world DevOps and DevSecOps engineering practices rather than to be a feature-complete product. The application layer (blog posts and comments) is intentionally simple so the focus stays on the infrastructure, automation, and security tooling around it.
+
 ## Overview
-- A 3-tier blog platform (React + Node.js + PostgreSQL).
-- Containerized with Docker, orchestrated with Kubernetes on **AWS EKS Auto Mode**
-- Infrastructure provisioned with *Terraform* (VPC, EKS, IAM all as code)
-- A full *DevSecOps CI/CD pipeline* with GitHub Actions (10 stages)
 
-## Security/DevSecOps practices considered:
-- ESLint code linting
-- npm audit (Software Composition Analysis)
-- Trivy container image vulnerability scanning
-- Hadolint Dockerfile linting
-- Checkov IaC security scanning (Terraform + K8s manifests)
-- Kubernetes NetworkPolicies (zero-trust pod communication)
-- Non-root containers, read-only filesystems, dropped capabilities
-- EKS secrets encryption at rest
+- **Application**: A 3-tier blog platform - React (Vite) frontend, Node.js/Express REST API backend, PostgreSQL database.
+- **Containerization**: Multi-stage, hardened Docker images for both frontend and backend, orchestrated locally with Docker Compose.
+- **CI/CD**: A GitHub Actions pipeline with seven sequential stages covering linting, dependency auditing, image build/push, vulnerability scanning, IaC scanning, Dockerfile linting, and automated manifest updates.
+- **Orchestration**: Kubernetes manifests designed for AWS EKS, including namespace isolation, EBS-backed persistent storage, NetworkPolicies, and Karpenter-aware node scheduling.
+- **Alternative deployment**: Shell scripts for provisioning and configuring a traditional EC2 instance (Node.js, PostgreSQL, Nginx, PM2) without containers, showing both a cloud-native and a classic sysadmin deployment path.
 
-## CI/CD Pipeline (All Stages):
-1️⃣ Lint Scanning→ 2️⃣ Dependency Audit (SCA) → 3️⃣ Build & Push to GHCR → 4️⃣ Container Image Scan (Trivy) → 5️⃣ IaC Security Scan (Checkov) → 6️⃣ Dockerfile Lint (Hadolint) → 7️⃣ Auto-update K8s manifests (GitOps-style)
-
-## Tech Stack:
-• Frontend: React + Vite + Nginx
-• Backend: Node.js + Express
-• Database: PostgreSQL
-• Containers: Docker + Docker Buildx (multi-stage builds)
-• Orchestration: Kubernetes (AWS EKS Auto Mode)
-• IaC: Terraform
-• CI/CD: GitHub Actions
-• Registry: GitHub Container Registry (GHCR)
-• Security: Trivy, Checkov, Hadolint, ESLint, npm audit
-
-## ️ Architecture
+## Architecture
 
 ```
-┌──────────────┐     ┌──────────────┐     ┌──────────────┐
-│   Frontend   │────▶│   Backend    │────▶│  PostgreSQL   │
-│   (React +   │◀────│  (Node.js +  │◀────│              │
-│    Nginx)    │     │   Express)   │     │              │
-│   Port 80    │     │  Port 5000   │     │  Port 5432   │
-└──────────────┘     └──────────────┘     └──────────────┘
+                    ┌───────────────┐
+                    │    Client     │
+                    └───────┬───────┘
+                            │
+                    ┌───────▼───────┐
+                    │   Frontend    │
+                    │ React + Nginx │
+                    │   Port 80     │
+                    └───────┬───────┘
+                            │ /api proxy
+                    ┌───────▼───────┐
+                    │    Backend    │
+                    │ Node.js +     │
+                    │  Express      │
+                    │  Port 5000    │
+                    └───────┬───────┘
+                            │
+                    ┌───────▼───────┐
+                    │  PostgreSQL   │
+                    │  Port 5432    │
+                    └───────────────┘
 ```
 
-##  Project Structure
+On Kubernetes, the frontend and backend are separate Deployments behind their own Services, PostgreSQL runs as a single-replica Deployment backed by an EBS-backed PersistentVolumeClaim, and NetworkPolicies restrict traffic so the database only accepts connections from the backend, and the backend only accepts connections from the frontend.
+
+## Tech Stack
+
+| Layer | Technology |
+|---|---|
+| Frontend | React, Vite, Nginx |
+| Backend | Node.js, Express |
+| Database | PostgreSQL 16 |
+| Containers | Docker, Docker Buildx (multi-stage builds), Docker Compose |
+| Orchestration | Kubernetes (targeting AWS EKS with Karpenter autoscaling) |
+| CI/CD | GitHub Actions |
+| Registry | GitHub Container Registry (GHCR) |
+| Security tooling | Trivy, Checkov, Hadolint, ESLint, npm audit |
+| Alternative deployment | AWS CLI, Nginx, PM2, systemd |
+
+## DevSecOps Practices
+
+Security checks are built into the pipeline rather than bolted on afterward:
+
+- **Static code analysis**: ESLint runs against both frontend and backend on every push and pull request.
+- **Software Composition Analysis (SCA)**: `npm audit` checks both workspaces for known vulnerabilities in dependencies.
+- **Container image scanning**: Trivy scans every built image for OS and library vulnerabilities at CRITICAL/HIGH severity.
+- **Dockerfile linting**: Hadolint checks both Dockerfiles for best-practice violations.
+- **Infrastructure-as-Code scanning**: Checkov scans the Kubernetes manifests (and is configured to scan Terraform when infrastructure code is added) for misconfigurations.
+- **Supply chain metadata**: Images are built with Buildx and published with build provenance and an SBOM attached.
+- **Kubernetes hardening**: containers run as non-root with dropped Linux capabilities, `allowPrivilegeEscalation` disabled, read-only root filesystems where the runtime allows it, and no auto-mounted service account tokens.
+- **Network segmentation**: NetworkPolicies enforce zero-trust pod-to-pod communication - the database only accepts traffic from the backend, and the backend only accepts traffic from the frontend.
+- **Secrets handling**: Kubernetes Secrets are used for database credentials, and the manifests document how this would be replaced with a proper secrets manager (External Secrets Operator or Sealed Secrets) in production.
+- **Encrypted, expandable storage**: PostgreSQL uses a dedicated `gp3` EBS StorageClass with encryption enabled.
+- **Least-privilege CI permissions**: The GitHub Actions workflow defaults to read-only `permissions` and only elevates specific jobs (image push, manifest commit) that need write access.
+
+## CI/CD Pipeline
+
+Defined in `.github/workflows/ci-cd.yml`, triggered on every push and pull request to `main`:
+
+1. **Lint** - ESLint runs in parallel for the frontend and backend.
+2. **Dependency Audit (SCA)** - `npm audit` runs for both components.
+3. **Build & Push** - Docker Buildx builds both images and pushes them to GHCR, tagged by commit SHA and branch, with provenance and SBOM generation enabled.
+4. **Container Image Scan** - Trivy scans the freshly built images for known vulnerabilities.
+5. **IaC Security Scan** - Checkov scans the Kubernetes manifests for security misconfigurations.
+6. **Dockerfile Lint** - Hadolint checks both Dockerfiles.
+7. **Update Manifest (GitOps-style)** - On pushes to `main`, the workflow rewrites the image tags in the Kubernetes manifest to the new commit SHA and commits the change back to the repository, keeping the deployment manifest in sync with the latest built image.
+
+## Kubernetes Deployment
+
+The manifest in `k8s/` provisions a complete, namespaced environment:
+
+- A dedicated `jerney` namespace for resource isolation.
+- A `gp3` EBS StorageClass and PersistentVolumeClaim for PostgreSQL.
+- Deployments for the database, backend, and frontend, each with resource requests/limits, liveness and readiness probes, and pod-level security contexts.
+- An init container on the backend that waits for the database to become reachable before starting.
+- ClusterIP Services for the backend and database, and a NodePort Service for the frontend.
+- Tolerations for Karpenter-managed node disruption, so pods can be safely rescheduled during node scaling events.
+- NetworkPolicies enforcing which pods can talk to which.
+
+## Project Structure
 
 ```
-Jerney/
-├── frontend/                # React (Vite) frontend
-│   ├── src/                 # React components & pages
-│   ├── nginx.conf           # Nginx config for serving the app
-│   └── package.json
-├── backend/                 # Node.js Express API
-│   ├── src/                 # Routes, DB connection
-│   └── package.json
-├── deploy/                  # EC2 deployment scripts
-│   ├── setup.sh             # One-click EC2 setup script
-│   └── jerney-nginx.conf    # Nginx reverse proxy config
+end-to-end-devsecops-project/
+├── .github/workflows/
+│   └── ci-cd.yml              # GitHub Actions DevSecOps pipeline
+├── backend/                   # Node.js + Express API
+│   ├── src/
+│   │   ├── index.js           # App entry point
+│   │   ├── db.js              # PostgreSQL connection and schema init
+│   │   └── routes/            # Posts and comments routes
+│   └── Dockerfile             # Multi-stage, non-root image
+├── frontend/                  # React (Vite) client
+│   ├── src/                   # Components and pages
+│   ├── nginx.conf             # Nginx config with security headers and API proxy
+│   └── Dockerfile             # Multi-stage, non-root image
+├── k8s/
+│   └── jerney.yml              # Namespace, storage, deployments, services, network policies
+├── deploy/                    # Bare-metal EC2 deployment path
+│   ├── create-ec2.sh          # Provisions an EC2 instance via AWS CLI
+│   └── setup.sh                # Installs Node.js, PostgreSQL, Nginx, PM2 and starts the app
+├── docker-compose.yml         # Local multi-container development environment
 └── README.md
 ```
 
----
+## Getting Started
 
-##  Deploy on AWS EC2
-
-### Prerequisites
-
-- An AWS EC2 instance running **Ubuntu 22.04+**
-- Security Group allowing inbound traffic on ports **22** (SSH) and **80** (HTTP)
-- SSH access to the instance
-
-### Step 1: Transfer the Code to EC2
+### Run locally with Docker Compose
 
 ```bash
-# From your local machine
-scp -r -i your-key.pem . ubuntu@<EC2_PUBLIC_IP>:~/Jerney
+git clone https://github.com/Alaa-Atwa/end-to-end-devsecops-project.git
+cd end-to-end-devsecops-project
+docker compose up --build
 ```
 
-### Step 2: SSH into the Instance
+The frontend will be available on `http://localhost`, proxying API requests to the backend, which connects to a PostgreSQL container.
 
-```bash
-ssh -i your-key.pem ubuntu@<EC2_PUBLIC_IP>
-```
+### Run locally without Docker
 
-### Step 3: Run the Setup Script
-
-The `deploy/setup.sh` script installs everything and configures the app automatically:
-
-```bash
-cd ~/Jerney
-chmod +x deploy/setup.sh
-./deploy/setup.sh
-```
-
-This script will:
-1. Update system packages
-2. Install **Node.js 20.x**, **PostgreSQL 16**, **Nginx**, and **PM2**
-3. Create the database and user
-4. Install backend dependencies
-5. Build the React frontend
-6. Configure Nginx as a reverse proxy
-7. Start the backend with PM2 (auto-restarts on crash/reboot)
-
-### Step 4: Access the App
-
-Open your browser and go to:
-
-```
-http://<EC2_PUBLIC_IP>
-```
-
-### Useful Commands
-
-```bash
-pm2 status                          # Check backend status
-pm2 logs                            # View backend logs
-pm2 restart all                     # Restart backend
-sudo systemctl restart nginx        # Restart Nginx
-sudo -u postgres psql -d jerney_db  # Connect to database
-```
-
----
-
-## Local Development (Without Docker)
-
-### Prerequisites
-
-- Node.js 20+
-- PostgreSQL 16+
-
-### Backend
+**Backend**
 
 ```bash
 cd backend
 npm install
-
-# Create a .env file (or export these variables)
-# creds for test only, not in production
-export DB_HOST=localhost
-export DB_PORT=5432
-export DB_USER=jerney_user
-export DB_PASSWORD=jerney_pass_2026
-export DB_NAME=jerney_db
-export PORT=5000
-
+export DB_HOST=localhost DB_PORT=5432 DB_USER=jerney_user DB_PASSWORD=jerney_pass_2026 DB_NAME=jerney_db PORT=5000
 npm start
 ```
 
-### Frontend
+**Frontend**
 
 ```bash
 cd frontend
@@ -151,17 +150,37 @@ npm install
 npm run dev
 ```
 
-The Vite dev server starts on `http://localhost:3000` and proxies `/api` requests to the backend at `http://localhost:5000`.
+The Vite dev server runs on `http://localhost:3000` and proxies `/api` requests to the backend on `http://localhost:5000`.
 
----
+### Deploy to Kubernetes
 
-## 📡 API Endpoints
+```bash
+kubectl apply -f k8s/jerney.yml
+kubectl get pods -n jerney
+kubectl port-forward svc/jerney-frontend 8080:80 -n jerney
+```
+
+### Deploy to a plain EC2 instance
+
+```bash
+# From your local machine, after editing deploy/create-ec2.sh with your AWS details
+bash deploy/create-ec2.sh
+
+# Transfer the code and run the setup script on the instance
+scp -r -i your-key.pem . ubuntu@<EC2_PUBLIC_IP>:~/jerney
+ssh -i your-key.pem ubuntu@<EC2_PUBLIC_IP>
+cd ~/jerney && chmod +x deploy/setup.sh && ./deploy/setup.sh
+```
+
+This installs Node.js, PostgreSQL, and Nginx, builds the frontend, and runs the backend under PM2 as a long-running, auto-restarting process.
+
+## API Endpoints
 
 | Method | Endpoint | Description |
-|--------|----------|-------------|
+|---|---|---|
 | GET | `/api/health` | Health check |
 | GET | `/api/posts` | Get all posts |
-| GET | `/api/posts/:id` | Get single post with comments |
+| GET | `/api/posts/:id` | Get a single post with its comments |
 | POST | `/api/posts` | Create a new post |
 | PUT | `/api/posts/:id` | Update a post |
 | DELETE | `/api/posts/:id` | Delete a post |
@@ -169,27 +188,17 @@ The Vite dev server starts on `http://localhost:3000` and proxies `/api` request
 | POST | `/api/comments` | Create a comment |
 | DELETE | `/api/comments/:id` | Delete a comment |
 
----
+## Roadmap
 
-## 🌿 Branch Strategy
+Planned additions to extend the infrastructure side of the project further:
 
-| Branch | Purpose |
-|--------|---------|
-| `main` | Source code + EC2 bare-metal deployment |
-| `devops` | Full DevSecOps — Docker, Kubernetes (EKS), Terraform, CI/CD pipeline, security scanning |
+- Terraform modules to provision the EKS cluster, VPC, and IAM roles as code.
+- A Helm chart to replace the raw Kubernetes manifest.
+- ArgoCD for full GitOps-based continuous deployment.
+- Prometheus and Grafana for cluster and application observability.
+- External Secrets Operator integration for production-grade secrets management.
 
+## Author
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+Built by Alaa Atwa as a hands-on DevOps/DevSecOps portfolio project.
+GitHub: [github.com/Alaa-Atwa](https://github.com/Alaa-Atwa)
